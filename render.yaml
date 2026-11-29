@@ -1,0 +1,38 @@
+services:
+  - type: web
+    name: movie-magic-lp-api
+    runtime: python
+    rootDir: backend
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: TMDB_API_KEY
+        sync: false
+      - key: AUTH_MODE
+        value: local
+      - key: LOCAL_DB_PATH
+        value: ./movie_magic.db
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: ALLOWED_ORIGINS
+        value: https://movie-magic-lp.onrender.com
+
+  - type: web
+    name: movie-magic-lp
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm install && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: VITE_API_URL
+        value: https://movie-magic-lp-api.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
