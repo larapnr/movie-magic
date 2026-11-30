@@ -60,6 +60,20 @@ class HashingEmbedder:
         return _normalize(out)
 
 
+def download_model() -> tuple[str, str]:
+    """Paths of the ONNX model and tokenizer, downloading them once (HF_HOME picks the folder).
+
+    The build step runs this (python -m app.services.embeddings) so the files ship with the
+    deploy and the first request doesn't wait for a download.
+    """
+    from huggingface_hub import hf_hub_download
+
+    token = settings.hf_token.strip() or None
+    model_path = hf_hub_download(MINILM_REPO, "onnx/model_quantized.onnx", token=token)
+    tokenizer_path = hf_hub_download(MINILM_REPO, "tokenizer.json", token=token)
+    return model_path, tokenizer_path
+
+
 class MiniLMEmbedder:
     """all-MiniLM-L6-v2 sentence embeddings: mean pooling over tokens, then L2 normalisation."""
 
@@ -68,18 +82,17 @@ class MiniLMEmbedder:
 
     def __init__(self):
         import onnxruntime as ort
-        from huggingface_hub import hf_hub_download
         from tokenizers import Tokenizer
 
-        token = settings.hf_token.strip() or None
-        model_path = hf_hub_download(MINILM_REPO, "onnx/model_quantized.onnx", token=token)
-        tokenizer_path = hf_hub_download(MINILM_REPO, "tokenizer.json", token=token)
+        model_path, tokenizer_path = download_model()
 
         self._tokenizer = Tokenizer.from_file(tokenizer_path)
         self._tokenizer.enable_truncation(max_length=256)
         self._tokenizer.enable_padding(pad_id=0, pad_token="[PAD]")
         options = ort.SessionOptions()
-        options.intra_op_num_threads = 2
+        # One thread: small hosted CPUs (Render free is ~0.1 core) only get throttled by more.
+        options.intra_op_num_threads = 1
+        options.inter_op_num_threads = 1
         self._session = ort.InferenceSession(model_path, sess_options=options, providers=["CPUExecutionProvider"])
         self._inputs = {i.name for i in self._session.get_inputs()}
         self._lock = threading.Lock()
@@ -151,3 +164,8 @@ def embed_texts(texts: list[str]) -> tuple[np.ndarray, str]:
         cache.put_vectors(fresh)
         found.update(fresh)
     return np.stack([found[k] for k in keys]), embedder.name
+
+
+if __name__ == "__main__":
+    for path in download_model():
+        print("cached", path)

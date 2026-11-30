@@ -1,3 +1,6 @@
+import threading
+from contextlib import asynccontextmanager
+
 from app.services.trailer_moments import search_moments
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -7,6 +10,7 @@ from slowapi.middleware import SlowAPIMiddleware
 from slowapi.util import get_remote_address
 
 from .config import settings
+from .services.tmdb import close_client
 from .routers import (
     account,
     details,
@@ -22,7 +26,17 @@ from .routers import (
 
 limiter = Limiter(key_func=get_remote_address, default_limits=["120/minute"])
 
-app = FastAPI(title="Movie Magic API", version="0.1.0")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Load the embedding model in the background so the first Taste map request doesn't wait for it.
+    threading.Thread(target=taste_map.warm, name="taste-map-warm", daemon=True).start()
+    yield
+    await close_client()
+
+
+app = FastAPI(title="Movie Magic API", version="0.1.0", lifespan=lifespan)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
