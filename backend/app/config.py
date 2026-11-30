@@ -22,6 +22,14 @@ class Settings(BaseSettings):
     auth_secret: str = ""
     auth_token_days: int = 30
 
+    # Taste map (embedding recommendations).
+    #   embedding_model: "minilm" (default, all-MiniLM-L6-v2 run locally with onnxruntime) or
+    #                    "hashing" (no model download, word-overlap only; used by the tests).
+    #   taste_cache_path: SQLite file that keeps tag/plot vectors and TMDb title cards between restarts.
+    embedding_model: str = "minilm"
+    taste_cache_path: str = "./taste_cache.db"
+    hf_token: str = ""
+
     @property
     def origins(self) -> list[str]:
         return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]

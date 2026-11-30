@@ -42,6 +42,7 @@ export function AuthProvider({ children }) {
   const clearUserData = useCallback(() => {
     qc.removeQueries({ queryKey: ["list"] });
     qc.removeQueries({ queryKey: ["forYou"] });
+    qc.removeQueries({ queryKey: ["tasteMap"] });
   }, [qc]);
 
   const localLogout = useCallback(() => {
