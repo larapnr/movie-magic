@@ -10,6 +10,7 @@ Movies and TV share one space.
 """
 
 import asyncio
+import logging
 from datetime import datetime, timezone
 
 import numpy as np
@@ -25,6 +26,7 @@ from ..services.tmdb import tmdb_get
 from ..store import get_store
 from .recommendations import LIST_WEIGHT, review_weight
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/recommendations", tags=["recommendations"])
 
 RESULTS = 24  # picks in the profile view
@@ -37,13 +39,17 @@ KEYWORD_DF_MAX_AGE = 120 * 24 * 3600
 KEYWORD_SHORTLIST = 8  # keywords per group checked for how specific they are
 TMDB_TITLES = 1_200_000  # rough size of TMDb's movie + TV catalogue, for keyword specificity
 MAX_KEYWORDS = 20
+TMDB_CONCURRENCY = 12  # parallel TMDb calls per request
 # TMDb keywords that describe production, not taste.
 META_KEYWORDS = {
     "duringcreditsstinger", "aftercreditsstinger", "woman director", "based on novel or book",
     "based on comic", "sequel", "prequel", "remake", "3d", "imax", "live action remake",
 }
 
-_responses: TTLCache = TTLCache(maxsize=256, ttl=600)
+_responses: TTLCache = TTLCache(maxsize=256, ttl=1800)
+# The seed-independent half of a map (user's titles, pockets, candidate pool), reused when a star is clicked.
+_profiles: TTLCache = TTLCache(maxsize=64, ttl=1800)
+_inflight: dict = {}
 
 
 # ---------------------------------------------------------------------------
@@ -183,13 +189,15 @@ async def _keyword_titles(keyword_id: int, sem: asyncio.Semaphore) -> int:
     hit = cache.get_doc(key, KEYWORD_DF_MAX_AGE)
     if hit is not None:
         return hit["titles"]
-    total = 0
-    for mt in ("movie", "tv"):
+
+    async def count(mt: str) -> int:
         async with sem:
-            try:
-                total += int((await tmdb_get(f"/discover/{mt}", {"with_keywords": keyword_id})).get("total_results") or 0)
-            except HTTPException:
-                return 1000  # unknown: treat as averagely common, and don't cache
+            return int((await tmdb_get(f"/discover/{mt}", {"with_keywords": keyword_id})).get("total_results") or 0)
+
+    try:
+        total = sum(await asyncio.gather(count("movie"), count("tv")))
+    except HTTPException:
+        return 1000  # unknown: treat as averagely common, and don't cache
     cache.put_doc(key, {"titles": total})
     return total
 
@@ -271,16 +279,43 @@ def _parse_seed(seed: str) -> tuple[str, int]:
 # Endpoint
 # ---------------------------------------------------------------------------
 
+def warm() -> None:
+    """Load the embedding model and the reference vectors before the first request needs them."""
+    try:
+        _reference_centres()
+    except Exception:  # noqa: BLE001 - warming is best effort; the first request retries
+        log.exception("Taste map warm-up failed")
+
+
+async def _shared(store: TTLCache, key, make):
+    """make() once per key: finished results come from store, and concurrent callers share one run."""
+    if key in store:
+        return store[key]
+    task = _inflight.get(key)
+    if task is None:
+        async def run():
+            try:
+                value = await make()
+                store[key] = value
+                return value
+            finally:
+                _inflight.pop(key, None)
+
+        task = asyncio.ensure_future(run())
+        _inflight[key] = task
+    return await asyncio.shield(task)
+
+
 @router.get("/taste-map")
-async def taste_map(seed: str | None = None, user: dict = Depends(current_user)):
+async def taste_map(seed: str | None = None, quick: bool = False, user: dict = Depends(current_user)):
+    """quick=true with a seed answers from titles already on the map (no new TMDb lookups or
+    embeddings), so a clicked star responds at once; the full request then adds titles around it."""
     seed_key = _parse_seed(seed) if seed else None
+    quick = quick and seed_key is not None
     history = _history(user["uid"])
-    signature = (user["uid"], seed_key, tuple(sorted((k, round(w, 2)) for k, w in history.items())))
-    if signature in _responses:
-        return _responses[signature]
-    result = await _build(history, seed_key)
-    _responses[signature] = result
-    return result
+    profile_key = ("profile", user["uid"], tuple(sorted((k, round(w, 2)) for k, w in history.items())))
+    return await _shared(_responses, ("response", seed_key, quick) + profile_key[1:],
+                         lambda: _build(history, seed_key, profile_key, quick))
 
 
 def _year(card: dict) -> str:
@@ -299,30 +334,22 @@ def _explain(card: dict, anchor: dict, anchor_vec: np.ndarray, pocket_tags: set[
     return (shared + rest)[:3]
 
 
-async def _build(history: dict[tuple[str, int], float], seed_key: tuple[str, int] | None) -> dict:
-    sem = asyncio.Semaphore(8)
+async def _profile(history: dict[tuple[str, int], float]) -> dict:
+    """Everything that doesn't depend on a clicked star: the user's titles, taste pockets and candidate pool."""
+    sem = asyncio.Semaphore(TMDB_CONCURRENCY)
     strongest = sorted(((k, w) for k, w in history.items() if w), key=lambda kw: -abs(kw[1]))[:PROFILE_LIMIT]
     profile_cards = await _cards([k for k, _ in strongest], sem)
     liked = [(profile_cards[f"{mt}:{tid}"], w) for (mt, tid), w in strongest if w > 0 and f"{mt}:{tid}" in profile_cards]
     disliked = [(profile_cards[f"{mt}:{tid}"], -w) for (mt, tid), w in strongest if w < 0 and f"{mt}:{tid}" in profile_cards]
-    if not liked and not seed_key:
-        raise HTTPException(status_code=404, detail="Save or rate a few titles you like to build your taste map")
     seen = {f"{mt}:{tid}" for mt, tid in history}
 
-    seed_card = None
-    if seed_key:
-        seed_card = await _card(*seed_key, sem)
-        if seed_card is None:
-            raise HTTPException(status_code=404, detail="That title isn't on TMDb")
-
-    # 1. Embed the user's titles (and the seed).
-    own = [c for c, _ in liked] + [c for c, _ in disliked] + ([seed_card] if seed_card else [])
+    # 1. Embed the user's titles.
+    own = [c for c, _ in liked] + [c for c, _ in disliked]
     own_vecs, model, lookup = await run_in_threadpool(_vectorize, own)
     like_vecs = own_vecs[:len(liked)]
     like_w = np.array([w for _, w in liked], dtype=np.float32)
-    dis_vecs = own_vecs[len(liked):len(liked) + len(disliked)]
+    dis_vecs = own_vecs[len(liked):]
     dis_w = np.array([w for _, w in disliked], dtype=np.float32)
-    seed_vec = own_vecs[-1] if seed_card else None
 
     # 2. Taste pockets, each described by its most telling keywords.
     groups = ts.find_pockets(like_vecs, like_w, ts.POCKET_MIN_COS.get(model, 0.5))
@@ -343,33 +370,73 @@ async def _build(history: dict[tuple[str, int], float], seed_key: tuple[str, int
             "keyword_ids": [k["id"] for k in keywords[:3]],
         })
 
-    # 3. Candidates: around each pocket (the map's base layer) and around the seed.
-    pocket_jobs = [
+    # 3. Candidates around each pocket: the map's base layer. It must not depend on a seed,
+    #    or the map would shift on every click.
+    found = await asyncio.gather(*(
         _candidate_keys([liked[p["medoid"]][0]] + [liked[i][0] for i in p["members"] if i != p["medoid"]][:1],
                         p["keyword_ids"], sem)
         for p in pockets
-    ]
-    seed_job = []
-    if seed_card:
-        seed_ids = [k["id"] for k in await _best_keywords([seed_card], [1.0], seed_vec, lookup, sem, k=3)]
-        seed_job = [_candidate_keys([seed_card], seed_ids, sem)]
-    found = await asyncio.gather(*pocket_jobs, *seed_job)
-    # The base pool must not depend on the seed, or the map would shift on every click.
-    pool_keys, seed_pool_keys = [], []
-    for i, keys in enumerate(found):
-        is_seed = i >= len(pocket_jobs)
-        target, cap = (seed_pool_keys, SEED_POOL) if is_seed else (pool_keys, POOL_PER_POCKET)
-        skip = seen | ({seed_card["key"]} if is_seed else set())
+    ))
+    pool_keys = []
+    for keys in found:
         added = 0
         for mt, tid in keys:
             k = f"{mt}:{tid}"
-            if added < cap and k not in skip and k not in pool_keys and k not in seed_pool_keys:
-                target.append(k)
+            if added < POOL_PER_POCKET and k not in seen and k not in pool_keys:
+                pool_keys.append(k)
                 added += 1
-    cand_cards = await _cards([(k.split(":")[0], int(k.split(":")[1])) for k in pool_keys + seed_pool_keys], sem)
-    cands = [cand_cards[k] for k in pool_keys + seed_pool_keys if k in cand_cards]
-    cand_vecs, model, cand_lookup = await run_in_threadpool(_vectorize, cands)
-    lookup.update(cand_lookup)
+    pool_cards = await _cards([(k.split(":")[0], int(k.split(":")[1])) for k in pool_keys], sem)
+    pool = [pool_cards[k] for k in pool_keys if k in pool_cards]
+    pool_vecs, model, pool_lookup = await run_in_threadpool(_vectorize, pool)
+    lookup.update(pool_lookup)
+    return {
+        "liked": liked, "disliked": disliked, "seen": seen, "model": model, "lookup": lookup,
+        "like_vecs": like_vecs, "like_w": like_w, "dis_vecs": dis_vecs, "dis_w": dis_w,
+        "pockets": pockets, "pool_keys": pool_keys, "pool": pool, "pool_vecs": pool_vecs,
+    }
+
+
+async def _build(history: dict[tuple[str, int], float], seed_key: tuple[str, int] | None, profile_key: tuple,
+                 quick: bool = False) -> dict:
+    profile = await _shared(_profiles, profile_key, lambda: _profile(history))
+    if not profile["liked"] and not seed_key:
+        raise HTTPException(status_code=404, detail="Save or rate a few titles you like to build your taste map")
+    sem = asyncio.Semaphore(TMDB_CONCURRENCY)
+
+    seed_card = seed_vec = None
+    seed_lookup: dict = {}
+    if seed_key:
+        seed_card = await _card(*seed_key, sem)
+        if seed_card is None:
+            raise HTTPException(status_code=404, detail="That title isn't on TMDb")
+        seed_vecs, seed_model, seed_lookup = await run_in_threadpool(_vectorize, [seed_card])
+        if seed_model != profile["model"]:  # the embedder changed (model came back after a fallback): rebuild
+            _profiles.pop(profile_key, None)
+            profile = await _shared(_profiles, profile_key, lambda: _profile(history))
+            seed_vecs, seed_model, seed_lookup = await run_in_threadpool(_vectorize, [seed_card])
+        seed_vec = seed_vecs[0]
+
+    liked, disliked, pockets = profile["liked"], profile["disliked"], profile["pockets"]
+    like_vecs, like_w, dis_vecs, dis_w = profile["like_vecs"], profile["like_w"], profile["dis_vecs"], profile["dis_w"]
+    model, pool_keys = profile["model"], profile["pool_keys"]
+    lookup = {**profile["lookup"], **seed_lookup}
+    own_vecs = np.vstack([like_vecs, dis_vecs] + ([seed_vec[None, :]] if seed_card else []))
+
+    # Candidates around the seed, on top of the pocket pool (skipped in quick mode).
+    seed_pool_keys = []
+    if seed_card and not quick:
+        seed_ids = [k["id"] for k in await _best_keywords([seed_card], [1.0], seed_vec, lookup, sem, k=3)]
+        skip = profile["seen"] | {seed_card["key"]} | set(pool_keys)
+        for mt, tid in await _candidate_keys([seed_card], seed_ids, sem):
+            k = f"{mt}:{tid}"
+            if len(seed_pool_keys) < SEED_POOL and k not in skip and k not in seed_pool_keys:
+                seed_pool_keys.append(k)
+    seed_cards = await _cards([(k.split(":")[0], int(k.split(":")[1])) for k in seed_pool_keys], sem)
+    seed_cands = [seed_cards[k] for k in seed_pool_keys if k in seed_cards]
+    seed_cand_vecs, _, seed_cand_lookup = await run_in_threadpool(_vectorize, seed_cands)
+    lookup.update(seed_cand_lookup)
+    cands = profile["pool"] + seed_cands
+    cand_vecs = np.vstack([profile["pool_vecs"], seed_cand_vecs])
     base_keys = set(pool_keys)
     in_base = np.array([c["key"] in base_keys for c in cands], dtype=bool)
 
@@ -443,7 +510,7 @@ async def _build(history: dict[tuple[str, int], float], seed_key: tuple[str, int
         ([c for c, _ in disliked], dis_vecs, "disliked", lambda j: None),
         (cands, cand_vecs, "pool", lambda j: int(pocket_of[j]) if pockets else None),
     ]
-    if seed_card and seed_card["key"] not in {c["key"] for c, _ in liked + disliked} | set(cand_cards):
+    if seed_card and seed_card["key"] not in {c["key"] for c, _ in liked + disliked} | {c["key"] for c in cands}:
         groups.append(([seed_card], seed_vec[None, :], "pool", lambda j: None))
     for cards, vecs, kind, pocket_fn in groups:
         if not len(cards):

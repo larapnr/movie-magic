@@ -86,7 +86,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "embedding_model", "hashing")
     monkeypatch.setattr(settings, "taste_cache_path", str(tmp_path / "taste.db"))
     for clear in (get_store.cache_clear, get_disk_cache.cache_clear, embeddings.reset_embedder,
-                  tm._responses.clear, tm._centres.clear):
+                  tm._responses.clear, tm._profiles.clear, tm._inflight.clear, tm._centres.clear):
         clear()
     yield TestClient(app)
     get_store.cache_clear()
@@ -164,6 +164,22 @@ def test_seed_keeps_map_and_recommends_near_star(client, tmdb):
 
     assert client.get("/api/recommendations/taste-map", params={"seed": "nope"}, headers=h).status_code == 422
     assert client.get("/api/recommendations/taste-map", params={"seed": "movie:999"}, headers=h).status_code == 404
+
+
+def test_quick_seed_answers_from_the_map_without_new_lookups(client, tmdb):
+    h = signup(client)
+    build_profile(client, h)
+    base = client.get("/api/recommendations/taste-map", headers=h).json()
+    on_map = {p["key"] for p in base["points"]}
+    tmdb.clear()
+
+    data = client.get("/api/recommendations/taste-map", params={"seed": "movie:3", "quick": "true"}, headers=h).json()
+    assert data["mode"] == "seed" and data["seed"]["key"] == "movie:3"
+    assert data["results"] and {r["key"] for r in data["results"]} <= on_map
+    assert not any(path.startswith("/discover") or path.endswith("/recommendations") for path, _ in tmdb)
+
+    full = client.get("/api/recommendations/taste-map", params={"seed": "movie:3"}, headers=h).json()
+    assert full["mode"] == "seed" and any(path.endswith("/recommendations") for path, _ in tmdb)
 
 
 def test_cards_and_vectors_are_cached(client, tmdb):

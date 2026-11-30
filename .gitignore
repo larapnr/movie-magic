@@ -28,3 +28,6 @@ dist/
 # Local mode database (backend/movie_magic.db)
 *.db
 *.db-journal
+
+# Taste map: downloaded model and vector cache
+.hf_cache/

@@ -65,13 +65,25 @@ export default function TasteMap() {
     saveView(v);
   };
 
-  const { data, isLoading, isFetching, isError, error } = useQuery({
+  const full = useQuery({
     queryKey: ["tasteMap", user?.uid, seed?.key ?? null],
     queryFn: () => getTasteMap(seed?.key),
     placeholderData: keepPreviousData,
     staleTime: 5 * 60 * 1000,
     retry: false,
   });
+  // A clicked star first gets picks from titles already on the map (fast), then the full
+  // search around it replaces them when it arrives.
+  const quick = useQuery({
+    queryKey: ["tasteMap", user?.uid, seed?.key ?? null, "quick"],
+    queryFn: () => getTasteMap(seed.key, true),
+    enabled: !!seed,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+  const fullReady = full.data && !full.isPlaceholderData;
+  const data = seed && !fullReady && quick.data ? quick.data : full.data;
+  const { isLoading, isFetching, isError, error } = full;
 
   // Stars stay put between clicks (the backend keeps the same projection), so every star
   // seen while exploring stays in the sky until the profile view is reloaded.
