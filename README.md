@@ -1,9 +1,26 @@
-# Movie Magic
+<div align="center">
 
-A website for discovering movies and TV shows, viewing details, writing reviews, giving ratings, and saving favorites. Movie data comes from The Movie Database (TMDb) API.
+# 🎬 Movie Magic
 
-**Stack:** React (Vite) + Tailwind CSS, Python FastAPI, Firebase Authentication, Cloud Firestore.
+**Find what to watch by taste, mood and friends.**
 
+[![Live demo](https://img.shields.io/badge/▶_Live_demo-movie--magic--lp.onrender.com-f5b83d?style=for-the-badge)](https://movie-magic-lp.onrender.com)
+
+![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
+![Vite](https://img.shields.io/badge/Vite-5-646CFF?logo=vite&logoColor=white)
+![Tailwind](https://img.shields.io/badge/Tailwind-4-38BDF8?logo=tailwindcss&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-Python-009688?logo=fastapi&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-local_mode-003B57?logo=sqlite&logoColor=white)
+![Render](https://img.shields.io/badge/Deployed_on-Render-46E3B7?logo=render&logoColor=black)
+![TMDb](https://img.shields.io/badge/Data-TMDb-01B4E4?logo=themoviedatabase&logoColor=white)
+
+<sub>Free hosting: the first load can take ~50 seconds while the server wakes up. Accounts reset when it sleeps.</sub>
+
+</div>
+
+---
+
+A website for discovering movies and TV shows, viewing details, writing reviews, giving ratings, and saving favorites. Movie data comes from [The Movie Database (TMDb)](https://www.themoviedb.org/) API.
 > **Firebase is optional for local development.** Without it the app runs in **local mode**: accounts, reviews and lists are stored in a SQLite file by the backend. See [Local mode (no Firebase)](#local-mode-no-firebase).
 
 ## Contents
