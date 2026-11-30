@@ -55,7 +55,7 @@ export default function Yolo() {
             value={genre}
             onChange={(e) => setGenre(e.target.value)}
             aria-label="Genre"
-            className="rounded-full bg-neutral-800 px-4 py-1.5 text-sm outline-none"
+            className="select-chevron rounded-full bg-neutral-800 py-2 pl-4 pr-10 text-sm outline-none"
           >
             <option value="">Any genre</option>
             {genres.map((g) => (

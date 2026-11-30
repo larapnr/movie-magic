@@ -46,7 +46,9 @@ export default function MediaCard({ item, mediaType, showType = false, footer })
             </span>
           )}
         </div>
-        <p className="mt-2 truncate text-sm font-medium group-hover:text-white">{title}</p>
+        <p className="mt-2 line-clamp-2 text-sm font-medium leading-5 group-hover:text-white" title={title}>
+          {title}
+        </p>
         <p className="text-xs text-neutral-500">{year || "TBA"}</p>
       </Link>
       {footer}

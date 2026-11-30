@@ -100,7 +100,7 @@ export default function Browse() {
             <select
               value={year}
               onChange={(e) => update({ year: e.target.value })}
-              className="rounded-lg bg-neutral-800 px-3 py-1.5 text-sm text-neutral-100 outline-none"
+              className="select-chevron rounded-lg bg-neutral-800 py-1.5 pl-3 pr-9 text-sm text-neutral-100 outline-none"
             >
               <option value="">Any year</option>
               {YEARS.map((y) => (
@@ -115,7 +115,7 @@ export default function Browse() {
             <select
               value={sortKey}
               onChange={(e) => update({ sort: e.target.value === "popularity.desc" ? "" : e.target.value })}
-              className="rounded-lg bg-neutral-800 px-3 py-1.5 text-sm text-neutral-100 outline-none"
+              className="select-chevron rounded-lg bg-neutral-800 py-1.5 pl-3 pr-9 text-sm text-neutral-100 outline-none"
             >
               {SORTS.filter((s) => !(s.movieOnly && type === "tv")).map((s) => (
                 <option key={s.value} value={s.value}>

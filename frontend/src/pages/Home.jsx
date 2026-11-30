@@ -161,7 +161,7 @@ export default function Home() {
             value={spotlight}
             onChange={(e) => setSpotlight(Number(e.target.value))}
             aria-label="Genre"
-            className="rounded-full bg-neutral-800 px-3 py-1.5 text-sm outline-none"
+            className="select-chevron rounded-full bg-neutral-800 py-1.5 pl-3.5 pr-9 text-sm outline-none"
           >
             {SPOTLIGHT.map((g) => (
               <option key={g.id} value={g.id}>
