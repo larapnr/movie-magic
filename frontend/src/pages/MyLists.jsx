@@ -6,9 +6,15 @@ import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { MediaGrid } from "../components/MediaRow";
 import { Message, Segmented, btn } from "../components/ui";
+import TasteMap from "../components/TasteMap";
 import { LISTS, useGenres, useLists } from "../hooks";
 
-const TABS = [...LISTS.map((l) => ({ key: l.key, label: l.label })), { key: "for-you", label: "For you" }];
+const TABS = [
+  ...LISTS.map((l) => ({ key: l.key, label: l.label })),
+  { key: "for-you", label: "For you" },
+  { key: "taste-map", label: "Taste map" },
+];
+const PICK_TABS = new Set(["for-you", "taste-map"]);
 const EMPTY = {
   favorite: "Tap ♥ Favorites on any title to keep it here.",
   watchlist: "Add titles you want to watch later.",
@@ -83,7 +89,7 @@ export default function MyLists() {
     }
   };
 
-  const items = tab === "for-you" ? [] : lists.items[tab];
+  const items = PICK_TABS.has(tab) ? [] : lists.items[tab];
 
   return (
     <>
@@ -102,7 +108,7 @@ export default function MyLists() {
             }`}
           >
             {t.label}
-            {t.key !== "for-you" && (
+            {!PICK_TABS.has(t.key) && (
               <span className="ml-2 rounded-full bg-neutral-800 px-2 py-0.5 text-xs text-neutral-400">{lists.items[t.key].length}</span>
             )}
           </button>
@@ -111,6 +117,8 @@ export default function MyLists() {
 
       {tab === "for-you" ? (
         <ForYou />
+      ) : tab === "taste-map" ? (
+        <TasteMap />
       ) : !lists.isLoading && items.length === 0 ? (
         <Message title="Nothing here yet" action={<Link to="/browse" className={btn.primary}>Browse titles</Link>}>
           {EMPTY[tab]}

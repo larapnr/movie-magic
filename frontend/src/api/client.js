@@ -101,6 +101,9 @@ export const getMoods = () => get("/api/recommendations/moods");
 export const getMoodRecommendations = ({ mood, feeling }, type = "movie") =>
   get("/api/recommendations/mood", { mood, feeling, type });
 
+// Taste map: embedding recommendations in 3D. seed = "movie:603" for picks near one title.
+export const getTasteMap = (seed) => get("/api/recommendations/taste-map", { seed });
+
 // Scene Finder
 export const searchTrailerScenes = (query, extra = {}) => api.get('/api/trailer-search', { params: { q: query, youtube_key: extra.youtube_key, title: extra.title }, timeout: 90000 }).then((res) => res.data);
 

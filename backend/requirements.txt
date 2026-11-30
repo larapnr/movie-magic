@@ -11,3 +11,6 @@ youtube-transcript-api>=0.6.2
 yt-dlp>=2025.10.14
 pillow>=10.4.0
 huggingface_hub>=0.26.0
+numpy>=1.26
+onnxruntime>=1.18
+tokenizers>=0.19

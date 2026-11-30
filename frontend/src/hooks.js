@@ -39,6 +39,7 @@ export function useLists() {
   const refresh = (list) => {
     qc.invalidateQueries({ queryKey: ["list", user?.uid, list] });
     qc.invalidateQueries({ queryKey: ["forYou"] });
+    qc.invalidateQueries({ queryKey: ["tasteMap"] });
   };
 
   const add = async (list, mediaType, id, item) => {

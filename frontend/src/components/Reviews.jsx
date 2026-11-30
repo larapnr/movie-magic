@@ -25,6 +25,7 @@ function ReviewForm({ mediaType, id, existing, onDone }) {
     try {
       await saveReview(mediaType, id, { rating, text: text.trim() });
       qc.invalidateQueries({ queryKey: ["reviews", mediaType, id] });
+      qc.invalidateQueries({ queryKey: ["tasteMap"] });
       toast(existing ? "Review updated" : "Review posted");
       onDone();
     } catch (err) {
@@ -143,6 +144,7 @@ export default function Reviews({ mediaType, id, title }) {
     try {
       await deleteReview(mediaType, id);
       qc.invalidateQueries({ queryKey: ["reviews", mediaType, id] });
+      qc.invalidateQueries({ queryKey: ["tasteMap"] });
       toast("Review deleted");
     } catch (err) {
       toast(errorMessage(err, "Couldn't delete your review."), "error");

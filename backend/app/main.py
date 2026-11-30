@@ -14,6 +14,7 @@ from .routers import (
     recommendations,
     reviews,
     search,
+    taste_map,
     trailer_search,
     trending,
     yolo,
@@ -33,7 +34,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (account, search, details, trending, yolo, reviews, favorites, recommendations, trailer_search):
+for r in (account, search, details, trending, yolo, reviews, favorites, recommendations, taste_map, trailer_search):
     app.include_router(r.router)
 
 

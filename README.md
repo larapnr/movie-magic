@@ -10,6 +10,7 @@ A website for discovering movies and TV shows, viewing details, writing reviews,
 
 - [Features](#features)
 - [Moment in this trailer](#moment-in-this-trailer-tanuumathe)
+- [Taste map](#taste-map-embedding-recommendations)
 - [Prerequisites](#prerequisites)
 - [Setup](#setup)
 - [Running the app](#running-the-app)
@@ -37,6 +38,7 @@ A website for discovering movies and TV shows, viewing details, writing reviews,
 - Save titles to Favorites, Watchlist, or Watched.
 - "YOLO" page: get a random title with its trailer.
 - Recommendations based on genre and on the genres of your saved titles.
+- Taste map: recommendations from text embeddings of each title's tags, shown as a 3D star map.
 - Customize your profile with a bio and favorite movie genres.
 - View other users' public profiles.
 - Send, accept, and decline friend requests.
@@ -55,6 +57,21 @@ On a title page, under the trailer, describe a moment and press Find. The home p
 - Every match plays for 6 seconds. The result shows the time range, and **Play these 6 seconds** starts the YouTube trailer there.
 
 The request is `GET /api/trailer-search`. Picture search needs `yt-dlp`, `onnxruntime`, and `tokenizers` installed in the backend virtualenv. `HF_TOKEN` in `backend/.env` is used once to download the CLIP model from Hugging Face. That token stays out of git.
+
+### Taste map (embedding recommendations)
+
+**My lists > Taste map** recommends movies and TV shows by how close their tags are to what you like. The tab has two views: **Space**, a 3D star map, and **List**, a plain poster grid.
+
+How it works (`GET /api/recommendations/taste-map`):
+
+1. **Tags to vectors.** Each title's TMDb keywords, genres and plot are embedded with [all-MiniLM-L6-v2](https://huggingface.co/Xenova/all-MiniLM-L6-v2), which runs locally with onnxruntime. Each keyword is embedded on its own, and the title's vector is a blend: 50% keywords, 30% plot, 20% genres. Keyword and genre averages are centred on a fixed reference mean first. Without that, every pair of films looks 0.6 to 0.8 similar.
+2. **Your taste.** Saved lists, star ratings and review sentiment give each title a weight, the same weights "For you" uses, and recent activity counts a little more.
+3. **Taste pockets.** The titles you like are grouped into 1 to 5 pockets with Ward clustering, based on Pinterest's PinnerSage. Each pocket is named by its most telling keywords: shared by its titles, rare on TMDb.
+4. **Candidates.** For each pocket the backend gathers TMDb "more like this" titles and discover-by-keyword titles. Discover is sorted by rating to find acclaimed niche titles, and by popularity to find mainstream ones.
+5. **Ranking.** Candidates are scored by closeness to each pocket's titles. Titles closer to something you disliked than to anything you liked are pushed out. Each pocket fills slots in proportion to how much you like it, near-duplicates are skipped, and the mix of popular, mid and niche titles is calibrated to your own history.
+6. **3D.** PCA reduces the vectors to three axes, each labelled by the tags at its two ends. Tap a star (`?seed=movie:603`) to get picks near it. Existing stars keep their positions.
+
+The model is downloaded once (about 23 MB) on first use and needs no API key. Vectors and TMDb title cards are cached in `TASTE_CACHE_PATH` (SQLite), so later loads take well under a second. If the model can't load, a word-overlap fallback answers instead, and the response's `model` field says `hashing`.
 
 
 ## Prerequisites
@@ -123,7 +140,9 @@ Open `backend/.env` and fill it in:
 | `AUTH_MODE` | `auto` (default), `firebase` or `local` | `auto` |
 | `LOCAL_DB_PATH` | SQLite file used in local mode | `./movie_magic.db` |
 | `AUTH_SECRET` | Optional secret for local login tokens. Empty = generated and stored in the DB | |
-| `HF_TOKEN` | Hugging Face token. Used once to download the picture-search model. Do not commit it. | `hf_...` |
+| `HF_TOKEN` | Hugging Face token. Used once to download the picture-search model. Optional for the Taste map model, which is public. Do not commit it. | `hf_...` |
+| `EMBEDDING_MODEL` | Taste map embeddings: `minilm` (default) or `hashing` (no download, word overlap only) | `minilm` |
+| `TASTE_CACHE_PATH` | SQLite file for Taste map vectors and TMDb title cards | `./taste_cache.db` |
 
 ### 5. Frontend
 
@@ -205,6 +224,7 @@ movie-magic/
       api/client.js         Axios client, one function per endpoint, attaches the auth token
       components/           Navbar, Footer, MediaCard, MediaRow (row + grid), Reviews, ProtectedRoute, ui (stars, buttons, skeletons)
       components/TrailerMomentSearch.jsx   Moment search under the trailer (tanuumathe)
+      components/TasteMap.jsx, TasteSpace.jsx   Taste map tab and its three.js star map
       context/              AuthContext (Firebase or local sign-in), ToastContext
       hooks.js              useGenres, useLists and small helpers
       pages/                Home, Browse, Search, Detail, Login, MyLists, Yolo, SceneFinder, NotFound
@@ -221,8 +241,9 @@ movie-magic/
       models.py             Request models and enums
       services/             tmdb.py (cached TMDb client), cache.py
       services/trailer_moments.py   Spoken and picture search for one trailer (tanuumathe)
+      services/embeddings.py, taste_space.py, taste_reference.py, disk_cache.py   Taste map embeddings, math and cache
       routers/              account (local sign-in), search, details, trending, yolo, reviews,
-                            favorites, recommendations, trailer_search
+                            favorites, recommendations, taste_map, trailer_search
     tests/                  pytest tests
   docs/API_CONTRACT.md      Endpoints and response shapes
 ```
@@ -238,7 +259,7 @@ movie-magic/
 | `/yolo` | Random title with trailer, by type and genre | No |
 | `/scene-finder` | Scene level trailer search (shows "coming soon" while the backend returns 501) | No |
 | `/login` | Sign up and sign in | No |
-| `/my-lists` | Favorites, watchlist, watched, and "For you" recommendations | Yes |
+| `/my-lists` | Favorites, watchlist, watched, "For you" recommendations, and the Taste map (`?tab=taste-map`) | Yes |
 
 ## API
 
@@ -350,6 +371,7 @@ Add each person's name before starting.
 - Sentiment based recommendations are not started. Genre based and activity based baselines exist.
 - The footer uses a text TMDB badge. Swap in the official TMDb logo file (see https://www.themoviedb.org/about/logos-attribution).
 - Local mode has no password reset or Google sign-in.
+- On Render's free plan the disk is wiped on restart, so the Taste map cache and the downloaded model are rebuilt after each spin-down. The first Taste map load after that takes a few seconds.
 
 ## Troubleshooting
 
